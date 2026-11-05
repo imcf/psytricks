@@ -1,10 +1,9 @@
 """PowerShell Python Citrix Tricks."""
 
-import subprocess
 import json
 import os
+import subprocess
 import time
-
 from os.path import dirname
 from pathlib import Path
 from sys import platform
@@ -14,7 +13,7 @@ from loguru import logger as log
 
 from . import __version__
 from .decoder import parse_powershell_json
-from .literals import Action, RequestName, MsgStyle
+from .literals import Action, MsgStyle, RequestName
 
 
 class ResTricksWrapper:
