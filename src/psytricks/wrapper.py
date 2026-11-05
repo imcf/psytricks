@@ -14,6 +14,16 @@ from loguru import logger as log
 from . import __version__
 from .decoder import parse_powershell_json
 from .literals import Action, MsgStyle, RequestName
+from .exceptions import ResTricksConnectionError, root_cause
+
+# `requests` exceptions to be converted into a `ResTricksConnectionError`, i.e.
+# the server couldn't be reached or didn't answer in time - other exceptions
+# (e.g. `MissingSchema`, `InvalidHeader`) indicate a misconfiguration or a bug
+# and are re-raised unchanged instead:
+_CONNECTION_ERRORS = (
+    requests.exceptions.ConnectionError,
+    requests.exceptions.Timeout,
+)
 
 
 class ResTricksWrapper:
@@ -134,10 +144,9 @@ class ResTricksWrapper:
 
         Raises
         ------
-        ValueError
-            Raised in case the server version doesn't match the local version.
-        ConnectionError
-            Raised in case the initial connection check failed.
+        ResTricksConnectionError
+            Raised in case the initial connection check failed (including a
+            mismatching server version), unless `verify` was set to `False`.
         """
         if self._connected:
             log.trace("Connection 🔌 established previously, not reconnecting.")
@@ -160,10 +169,16 @@ class ResTricksWrapper:
             self._connected = True
 
         except Exception as ex:  # pylint: disable-msg=broad-except
-            if self._verify:
-                raise ConnectionError(
-                    f"Connecting to {self.base_url} failed: {ex}"
-                ) from ex
+            if not self._verify:
+                return
+            # already a concise exception from send_get_request(), don't wrap it:
+            if isinstance(ex, ResTricksConnectionError):
+                raise
+            raise ResTricksConnectionError(
+                f"Connecting to {self.base_url} failed: {ex}",
+                url=self.base_url,
+                original=ex,
+            ) from ex
 
     def validate_version(self, server_ver) -> bool:
         """Validate the server version against the local module.
@@ -223,6 +238,32 @@ class ResTricksWrapper:
 
         log.error("Version mismatch! 🧨")
         return False
+
+    def _request_failed(
+        self, method: str, raw_url: str, ex: Exception
+    ) -> ResTricksConnectionError:
+        """Log a failed request and create a concise exception for it.
+
+        Parameters
+        ----------
+        method : str
+            The HTTP method of the failed request (e.g. `GET`).
+        raw_url : str
+            The part of the URL that was appended to `self.base_url`.
+        ex : Exception
+            The exception raised by `requests`, one of `_CONNECTION_ERRORS`.
+
+        Returns
+        -------
+        ResTricksConnectionError
+            The exception to be raised by the caller (using `from None` to
+            suppress the chain of low-level exceptions).
+        """
+        url = self.base_url + raw_url
+        reason = root_cause(ex)
+        msg = f"{method} request [{url}] failed: {type(reason).__name__}: {reason}"
+        log.error(msg)
+        return ResTricksConnectionError(msg, method=method, url=url, original=ex)
 
     def _check_response(self, response: requests.Response) -> None:
         """Check the HTTP response code and JSON status attributes."""
@@ -299,9 +340,11 @@ class ResTricksWrapper:
             response = requests.get(
                 self.base_url + raw_url, timeout=self.timeout, headers=self.headers
             )
+        except _CONNECTION_ERRORS as ex:
+            raise self._request_failed("GET", raw_url, ex) from None
         except Exception as ex:  # pylint: disable-msg=broad-except
-            log.error(f"GET request [{raw_url}] failed: {ex}")
-            raise ex
+            log.error(f"GET request [{raw_url}] failed unexpectedly: {ex}")
+            raise
 
         try:
             data = response.json(object_hook=parse_powershell_json)
@@ -377,9 +420,11 @@ class ResTricksWrapper:
                 timeout=self.timeout,
                 headers=self.headers,
             )
+        except _CONNECTION_ERRORS as ex:
+            raise self._request_failed("POST", raw_url, ex) from None
         except Exception as ex:  # pylint: disable-msg=broad-except
-            log.error(f"POST request [{raw_url}] failed: {ex}")
-            raise ex
+            log.error(f"POST request [{raw_url}] failed unexpectedly: {ex}")
+            raise
 
         self._check_response(response)
 

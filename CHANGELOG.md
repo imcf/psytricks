@@ -2,6 +2,32 @@
 
 <!-- markdownlint-disable MD024 (no-duplicate-header) -->
 
+## 2.4.0
+
+### 🚀 Improved
+
+* **🔌 Concise connection errors**:
+  Requests failing due to the ResTricks server being unreachable or not
+  answering in time (i.e. a `requests.exceptions.ConnectionError` or
+  `requests.exceptions.Timeout`) now raise a
+  `psytricks.exceptions.ResTricksConnectionError` with a short
+  message stating the request method, the URL and the root cause, e.g.
+  `GET request [http://host:8080/GetSessions] failed: ConnectionRefusedError:
+  [Errno 111] Connection refused`. The long chain of underlying `requests` /
+  `urllib3` exceptions is suppressed from tracebacks, but remains accessible
+  through the exception's `original` (and `reason`) attribute.
+
+### 🚑️ Fixed
+
+* **🔀 Inconsistent exception types**:
+  `ResTricksWrapper.connect()` raised the built-in `ConnectionError`, whereas
+  `send_get_request()` and `send_post_request()` re-raised the unrelated
+  `requests.exceptions.ConnectionError`, so callers had to catch both. All of
+  them now raise `ResTricksConnectionError` for connection problems, which
+  derives from **both** classes - existing `except` clauses for either of them
+  keep working. Other exceptions (e.g. `requests.exceptions.MissingSchema` for a
+  misconfigured URL) are logged and re-raised unchanged, as before.
+
 ## 2.3.0
 
 ### ✨ Added
