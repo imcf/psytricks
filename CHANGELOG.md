@@ -2,6 +2,17 @@
 
 <!-- markdownlint-disable MD024 (no-duplicate-header) -->
 
+## 2.4.1
+
+### 🚑️ Fixed
+
+* **🏢 Citrix site not recorded by the client**:
+  The ResTricks server of 2.4.0 reports the site as `SiteUid`, but the client
+  was still looking for a `SiteGuid` field, so `ResTricksWrapper.site_guid`
+  was always `None`. The client now reads the `SiteUid` field, and the
+  attribute is renamed to `site_uid` accordingly (it's not the site's GUID, but
+  the UID of its broker service group, see 2.4.0).
+
 ## 2.4.0
 
 ### ✨ Added

@@ -55,14 +55,15 @@ class ResTricksWrapper:
         The server version as a list of version components, where the first
         three components are of type `int` (representing `major.minor.patch`),
         whereas the last component may be a `str` as well.
-    site_guid : str or None
-        The GUID of the Citrix site the server's Delivery Controller belongs
-        to, as given by the `Status` of the latest response (`None` before the
-        first response, or if the server doesn't provide it, e.g. a version
-        older than 2.4.0). Checking it right after a request tells which site
-        the data of that request's response is coming from.
+    site_uid : str or None
+        The UID identifying the Citrix site the server's Delivery Controller
+        belongs to (the UID of the site's broker service group), as given by
+        the `Status` of the latest response (`None` before the first response,
+        or if the server doesn't provide it, e.g. a version older than 2.4.0).
+        Checking it right after a request tells which site the data of that
+        request's response is coming from.
     site_name : str or None
-        The name of that Citrix site (same as for `site_guid`). For humans only,
+        The name of that Citrix site (same as for `site_uid`). For humans only,
         as a new site may well get the same name as the previous one.
     headers : dict
         A dict of headers to be sent along the requests.
@@ -72,7 +73,7 @@ class ResTricksWrapper:
         self.base_url = "http://localhost:8080/" if not base_url else base_url
         self.timeout = 5
         self.server_version = [0, 0, 0, 0]
-        self.site_guid = None
+        self.site_uid = None
         self.site_name = None
 
         # FIXME: currently "localhost" is hardcoded here as this is what the
@@ -303,7 +304,7 @@ class ResTricksWrapper:
     def _record_site(self, data) -> None:
         """Record the Citrix site from the `Status` of a parsed response.
 
-        Both `site_guid` and `site_name` are set from every response, so they
+        Both `site_uid` and `site_name` are set from every response, so they
         always tell where the latest response is coming from - they're reset to
         `None` if the response doesn't provide them (e.g. an older server).
 
@@ -315,9 +316,9 @@ class ResTricksWrapper:
         status = {}
         if isinstance(data, dict):
             status = data.get("Status") or {}
-        self.site_guid = status.get("SiteGuid") or None
+        self.site_uid = status.get("SiteUid") or None
         self.site_name = status.get("SiteName") or None
-        log.trace(f"Citrix site of the response: {self.site_name} ({self.site_guid})")
+        log.trace(f"Citrix site of the response: {self.site_name} ({self.site_uid})")
 
     def _write_response_dump(self, response: requests.Response) -> Path | None:
         """Dump the response to disk if `dump_responses_to` is set."""
