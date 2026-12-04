@@ -116,6 +116,35 @@ if (!(Test-Path $LibPath)) {
 #endregion boilerplate
 
 
+#region citrix-site
+
+<#
+The Citrix site the Delivery Controller belongs to is added to the "Status"
+object of every JSON response, so clients can verify which site the data is
+coming from (e.g. to notice they're talking to another site than expected).
+
+The site is identified by the UID of its broker service group, which is created
+along with the site (so a new site gets a new one). The site's actual GUID
+('SiteGuid' of 'Get-ConfigSite') would require the 'Citrix.Configuration'
+snap-in, which isn't necessarily available on the host running this server (the
+broker one is all the other functions need). The site's name is for humans only
+(a new site may well get the same name as the previous one).
+
+A controller can't change its site while the server is running, so the site is
+only queried once - the server refuses to start if it can't be determined (as
+'ErrorActionPreference' is set to "Stop").
+#>
+$CitrixSite = Get-BrokerSite -AdminAddress $AdminAddress
+# a [guid] can't be serialized by 'ConvertTo-Json', so both are stored as strings:
+$SiteUid = [string]$CitrixSite.BrokerServiceGroupUid
+$SiteName = [string]$CitrixSite.Name
+if ($SiteUid -eq "") {
+    throw "Unable to determine the Citrix site of [$AdminAddress]!"
+}
+
+#endregion citrix-site
+
+
 #region route-keywords
 
 $GetRoutes = @(
@@ -187,6 +216,8 @@ function Send-Response {
             ScriptPath       = $ScriptPath
             PSyTricksVersion = $Version
             Timestamp        = [int64](Get-Date -UFormat %s)
+            SiteUid          = $SiteUid
+            SiteName         = $SiteName
         }
 
         $Payload = @{
@@ -478,6 +509,7 @@ function Start-ListenerLoop {
     Write-Host "Starting: $ScriptPath" @Blue
     Write-Host "PSyTricksVersion: $Version" @Blue
     Write-Host "Citrix 'AdminAddress': $AdminAddress" @Blue
+    Write-Host "Citrix site: $SiteName ($SiteUid)" @Blue
     Write-Host "====================================================" @Blue
 
 

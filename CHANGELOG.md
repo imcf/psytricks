@@ -2,6 +2,60 @@
 
 <!-- markdownlint-disable MD024 (no-duplicate-header) -->
 
+## 2.4.0
+
+### ✨ Added
+
+* **🏢 Citrix site in every response**:
+  The `Status` object of every JSON response of the ResTricks server now
+  contains the `SiteUid` and the `SiteName` of the Citrix site the Delivery
+  Controller belongs to (as reported by `Get-BrokerSite`). This allows clients
+  to verify which site the data is coming from, e.g. to notice a ResTricks
+  server having been switched to the controller of another site. The UID is
+  what identifies a site: it's the UID of the site's broker service group
+  (`BrokerServiceGroupUid`), created along with the site. The site's actual
+  GUID (`SiteGuid` of `Get-ConfigSite`) isn't used, as it would require the
+  `Citrix.Configuration.Admin.V2` snap-in, which isn't necessarily installed on
+  the host running ResTricks. The name is meant for humans only (a new site may
+  well get the same name as the previous one). The site is also shown in the
+  server's startup banner.
+
+  **NOTE**: the site is queried once when the server starts, which refuses to
+  start if the site can't be determined, e.g. as the controller is
+  unreachable.
+
+  On the client side, `ResTricksWrapper` records the site from every response
+  in its new `site_guid` and `site_name` attributes, so checking them right
+  after a request (e.g. `get_sessions()`) tells which site that request's data
+  is coming from. Both are `None` before the first response and whenever a
+  response doesn't provide them (e.g. from a server older than 2.4.0, or for a
+  `POST` request without a JSON response), so a stale site is never mistaken
+  for the current one.
+
+### 🚀 Improved
+
+* **🔌 Concise connection errors**:
+  Requests failing due to the ResTricks server being unreachable or not
+  answering in time (i.e. a `requests.exceptions.ConnectionError` or
+  `requests.exceptions.Timeout`) now raise a
+  `psytricks.exceptions.ResTricksConnectionError` with a short
+  message stating the request method, the URL and the root cause, e.g.
+  `GET request [http://host:8080/GetSessions] failed: ConnectionRefusedError:
+  [Errno 111] Connection refused`. The long chain of underlying `requests` /
+  `urllib3` exceptions is suppressed from tracebacks, but remains accessible
+  through the exception's `original` (and `reason`) attribute.
+
+### 🚑️ Fixed
+
+* **🔀 Inconsistent exception types**:
+  `ResTricksWrapper.connect()` raised the built-in `ConnectionError`, whereas
+  `send_get_request()` and `send_post_request()` re-raised the unrelated
+  `requests.exceptions.ConnectionError`, so callers had to catch both. All of
+  them now raise `ResTricksConnectionError` for connection problems, which
+  derives from **both** classes - existing `except` clauses for either of them
+  keep working. Other exceptions (e.g. `requests.exceptions.MissingSchema` for a
+  misconfigured URL) are logged and re-raised unchanged, as before.
+
 ## 2.3.0
 
 ### ✨ Added

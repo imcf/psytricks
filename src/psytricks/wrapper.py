@@ -1,10 +1,9 @@
 """PowerShell Python Citrix Tricks."""
 
-import subprocess
 import json
 import os
+import subprocess
 import time
-
 from os.path import dirname
 from pathlib import Path
 from sys import platform
@@ -14,7 +13,17 @@ from loguru import logger as log
 
 from . import __version__
 from .decoder import parse_powershell_json
-from .literals import Action, RequestName, MsgStyle
+from .literals import Action, MsgStyle, RequestName
+from .exceptions import ResTricksConnectionError, root_cause
+
+# `requests` exceptions to be converted into a `ResTricksConnectionError`, i.e.
+# the server couldn't be reached or didn't answer in time - other exceptions
+# (e.g. `MissingSchema`, `InvalidHeader`) indicate a misconfiguration or a bug
+# and are re-raised unchanged instead:
+_CONNECTION_ERRORS = (
+    requests.exceptions.ConnectionError,
+    requests.exceptions.Timeout,
+)
 
 
 class ResTricksWrapper:
@@ -46,6 +55,15 @@ class ResTricksWrapper:
         The server version as a list of version components, where the first
         three components are of type `int` (representing `major.minor.patch`),
         whereas the last component may be a `str` as well.
+    site_guid : str or None
+        The GUID of the Citrix site the server's Delivery Controller belongs
+        to, as given by the `Status` of the latest response (`None` before the
+        first response, or if the server doesn't provide it, e.g. a version
+        older than 2.4.0). Checking it right after a request tells which site
+        the data of that request's response is coming from.
+    site_name : str or None
+        The name of that Citrix site (same as for `site_guid`). For humans only,
+        as a new site may well get the same name as the previous one.
     headers : dict
         A dict of headers to be sent along the requests.
     """
@@ -54,6 +72,8 @@ class ResTricksWrapper:
         self.base_url = "http://localhost:8080/" if not base_url else base_url
         self.timeout = 5
         self.server_version = [0, 0, 0, 0]
+        self.site_guid = None
+        self.site_name = None
 
         # FIXME: currently "localhost" is hardcoded here as this is what the
         # service expects (see `Listener.Prefixes` in `restricks-server.ps1` for
@@ -135,10 +155,9 @@ class ResTricksWrapper:
 
         Raises
         ------
-        ValueError
-            Raised in case the server version doesn't match the local version.
-        ConnectionError
-            Raised in case the initial connection check failed.
+        ResTricksConnectionError
+            Raised in case the initial connection check failed (including a
+            mismatching server version), unless `verify` was set to `False`.
         """
         if self._connected:
             log.trace("Connection 🔌 established previously, not reconnecting.")
@@ -161,10 +180,16 @@ class ResTricksWrapper:
             self._connected = True
 
         except Exception as ex:  # pylint: disable-msg=broad-except
-            if self._verify:
-                raise ConnectionError(
-                    f"Connecting to {self.base_url} failed: {ex}"
-                ) from ex
+            if not self._verify:
+                return
+            # already a concise exception from send_get_request(), don't wrap it:
+            if isinstance(ex, ResTricksConnectionError):
+                raise
+            raise ResTricksConnectionError(
+                f"Connecting to {self.base_url} failed: {ex}",
+                url=self.base_url,
+                original=ex,
+            ) from ex
 
     def validate_version(self, server_ver) -> bool:
         """Validate the server version against the local module.
@@ -225,6 +250,32 @@ class ResTricksWrapper:
         log.error("Version mismatch! 🧨")
         return False
 
+    def _request_failed(
+        self, method: str, raw_url: str, ex: Exception
+    ) -> ResTricksConnectionError:
+        """Log a failed request and create a concise exception for it.
+
+        Parameters
+        ----------
+        method : str
+            The HTTP method of the failed request (e.g. `GET`).
+        raw_url : str
+            The part of the URL that was appended to `self.base_url`.
+        ex : Exception
+            The exception raised by `requests`, one of `_CONNECTION_ERRORS`.
+
+        Returns
+        -------
+        ResTricksConnectionError
+            The exception to be raised by the caller (using `from None` to
+            suppress the chain of low-level exceptions).
+        """
+        url = self.base_url + raw_url
+        reason = root_cause(ex)
+        msg = f"{method} request [{url}] failed: {type(reason).__name__}: {reason}"
+        log.error(msg)
+        return ResTricksConnectionError(msg, method=method, url=url, original=ex)
+
     def _check_response(self, response: requests.Response) -> None:
         """Check the HTTP response code and JSON status attributes."""
         self._write_response_dump(response)
@@ -248,6 +299,25 @@ class ResTricksWrapper:
             log.error(f"Error fetching response payload status: {ex}")
             log.warning(response.text)
             raise ValueError(f"Malformed response: {response.text}") from ex
+
+    def _record_site(self, data) -> None:
+        """Record the Citrix site from the `Status` of a parsed response.
+
+        Both `site_guid` and `site_name` are set from every response, so they
+        always tell where the latest response is coming from - they're reset to
+        `None` if the response doesn't provide them (e.g. an older server).
+
+        Parameters
+        ----------
+        data : list or dict or None
+            The parsed `JSON` of the response, see `send_get_request()`.
+        """
+        status = {}
+        if isinstance(data, dict):
+            status = data.get("Status") or {}
+        self.site_guid = status.get("SiteGuid") or None
+        self.site_name = status.get("SiteName") or None
+        log.trace(f"Citrix site of the response: {self.site_name} ({self.site_guid})")
 
     def _write_response_dump(self, response: requests.Response) -> Path | None:
         """Dump the response to disk if `dump_responses_to` is set."""
@@ -300,9 +370,11 @@ class ResTricksWrapper:
             response = requests.get(
                 self.base_url + raw_url, timeout=self.timeout, headers=self.headers
             )
+        except _CONNECTION_ERRORS as ex:
+            raise self._request_failed("GET", raw_url, ex) from None
         except Exception as ex:  # pylint: disable-msg=broad-except
-            log.error(f"GET request [{raw_url}] failed: {ex}")
-            raise ex
+            log.error(f"GET request [{raw_url}] failed unexpectedly: {ex}")
+            raise
 
         try:
             data = response.json(object_hook=parse_powershell_json)
@@ -322,6 +394,7 @@ class ResTricksWrapper:
             raise json.JSONDecodeError(msg, doc=response.text, pos=0)
 
         self._check_response(response)
+        self._record_site(data)
 
         return data
 
@@ -378,17 +451,23 @@ class ResTricksWrapper:
                 timeout=self.timeout,
                 headers=self.headers,
             )
+        except _CONNECTION_ERRORS as ex:
+            raise self._request_failed("POST", raw_url, ex) from None
         except Exception as ex:  # pylint: disable-msg=broad-except
-            log.error(f"POST request [{raw_url}] failed: {ex}")
-            raise ex
+            log.error(f"POST request [{raw_url}] failed unexpectedly: {ex}")
+            raise
 
         self._check_response(response)
 
         if no_json:
             log.debug(f"No-payload response status code: {response.status_code}")
+            # no `Status` to take the site from, so it's unknown for this one:
+            self._record_site(None)
             return []
 
-        return response.json(object_hook=parse_powershell_json)
+        data = response.json(object_hook=parse_powershell_json)
+        self._record_site(data)
+        return data
 
     def get_machine_status(self) -> list:
         """Send a `GET` request with `GetMachineStatus`.
