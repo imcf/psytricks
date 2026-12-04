@@ -24,6 +24,14 @@
   start if the site can't be determined, e.g. as the controller is
   unreachable.
 
+  On the client side, `ResTricksWrapper` records the site from every response
+  in its new `site_guid` and `site_name` attributes, so checking them right
+  after a request (e.g. `get_sessions()`) tells which site that request's data
+  is coming from. Both are `None` before the first response and whenever a
+  response doesn't provide them (e.g. from a server older than 2.4.0, or for a
+  `POST` request without a JSON response), so a stale site is never mistaken
+  for the current one.
+
 ### 🚀 Improved
 
 * **🔌 Concise connection errors**:

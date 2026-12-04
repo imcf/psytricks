@@ -55,6 +55,15 @@ class ResTricksWrapper:
         The server version as a list of version components, where the first
         three components are of type `int` (representing `major.minor.patch`),
         whereas the last component may be a `str` as well.
+    site_guid : str or None
+        The GUID of the Citrix site the server's Delivery Controller belongs
+        to, as given by the `Status` of the latest response (`None` before the
+        first response, or if the server doesn't provide it, e.g. a version
+        older than 2.4.0). Checking it right after a request tells which site
+        the data of that request's response is coming from.
+    site_name : str or None
+        The name of that Citrix site (same as for `site_guid`). For humans only,
+        as a new site may well get the same name as the previous one.
     headers : dict
         A dict of headers to be sent along the requests.
     """
@@ -63,6 +72,8 @@ class ResTricksWrapper:
         self.base_url = "http://localhost:8080/" if not base_url else base_url
         self.timeout = 5
         self.server_version = [0, 0, 0, 0]
+        self.site_guid = None
+        self.site_name = None
 
         # FIXME: currently "localhost" is hardcoded here as this is what the
         # service expects (see `Listener.Prefixes` in `restricks-server.ps1` for
@@ -289,6 +300,25 @@ class ResTricksWrapper:
             log.warning(response.text)
             raise ValueError(f"Malformed response: {response.text}") from ex
 
+    def _record_site(self, data) -> None:
+        """Record the Citrix site from the `Status` of a parsed response.
+
+        Both `site_guid` and `site_name` are set from every response, so they
+        always tell where the latest response is coming from - they're reset to
+        `None` if the response doesn't provide them (e.g. an older server).
+
+        Parameters
+        ----------
+        data : list or dict or None
+            The parsed `JSON` of the response, see `send_get_request()`.
+        """
+        status = {}
+        if isinstance(data, dict):
+            status = data.get("Status") or {}
+        self.site_guid = status.get("SiteGuid") or None
+        self.site_name = status.get("SiteName") or None
+        log.trace(f"Citrix site of the response: {self.site_name} ({self.site_guid})")
+
     def _write_response_dump(self, response: requests.Response) -> Path | None:
         """Dump the response to disk if `dump_responses_to` is set."""
         if not self.dump_responses_to:
@@ -364,6 +394,7 @@ class ResTricksWrapper:
             raise json.JSONDecodeError(msg, doc=response.text, pos=0)
 
         self._check_response(response)
+        self._record_site(data)
 
         return data
 
@@ -430,9 +461,13 @@ class ResTricksWrapper:
 
         if no_json:
             log.debug(f"No-payload response status code: {response.status_code}")
+            # no `Status` to take the site from, so it's unknown for this one:
+            self._record_site(None)
             return []
 
-        return response.json(object_hook=parse_powershell_json)
+        data = response.json(object_hook=parse_powershell_json)
+        self._record_site(data)
+        return data
 
     def get_machine_status(self) -> list:
         """Send a `GET` request with `GetMachineStatus`.
