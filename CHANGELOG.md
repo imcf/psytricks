@@ -4,6 +4,26 @@
 
 ## 2.4.0
 
+### ✨ Added
+
+* **🏢 Citrix site in every response**:
+  The `Status` object of every JSON response of the ResTricks server now
+  contains the `SiteUid` and the `SiteName` of the Citrix site the Delivery
+  Controller belongs to (as reported by `Get-BrokerSite`). This allows clients
+  to verify which site the data is coming from, e.g. to notice a ResTricks
+  server having been switched to the controller of another site. The UID is
+  what identifies a site: it's the UID of the site's broker service group
+  (`BrokerServiceGroupUid`), created along with the site. The site's actual
+  GUID (`SiteGuid` of `Get-ConfigSite`) isn't used, as it would require the
+  `Citrix.Configuration.Admin.V2` snap-in, which isn't necessarily installed on
+  the host running ResTricks. The name is meant for humans only (a new site may
+  well get the same name as the previous one). The site is also shown in the
+  server's startup banner.
+
+  **NOTE**: the site is queried once when the server starts, which refuses to
+  start if the site can't be determined, e.g. as the controller is
+  unreachable.
+
 ### 🚀 Improved
 
 * **🔌 Concise connection errors**:
