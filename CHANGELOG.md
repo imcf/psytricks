@@ -2,6 +2,23 @@
 
 <!-- markdownlint-disable MD024 (no-duplicate-header) -->
 
+## 2.4.2
+
+### 🚑️ Fixed
+
+* **📋 Lists for machines, sessions and access users**:
+  `get_machine_status()`, `get_sessions()`, `get_access_users()` and
+  `set_access_users()` of `ResTricksWrapper` now always return a list. Before,
+  they returned the plain dict if there was exactly one object (e.g. a single
+  session) and `None` if there wasn't any.
+* **🚨 Server errors returned as data**:
+  If the ResTricks server fails processing such a request, a `ValueError`
+  stating the server's error message is raised, instead of returning the string
+  `ERROR processing request`.
+
+The ResTricks server doesn't have to be updated, the fixes are in the client
+only.
+
 ## 2.4.1
 
 ### 🚑️ Fixed

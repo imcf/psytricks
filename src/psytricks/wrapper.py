@@ -320,6 +320,50 @@ class ResTricksWrapper:
         self.site_name = status.get("SiteName") or None
         log.trace(f"Citrix site of the response: {self.site_name} ({self.site_uid})")
 
+    @staticmethod
+    def _data_as_list(response: dict) -> list:
+        """Get the `Data` of a parsed response, making sure it's a list.
+
+        PowerShell unrolls the results of the Citrix cmdlets, so the `Data` of a
+        response is only a list if there are at least two objects (machines,
+        sessions, ...). Any other number has to be converted, e.g.:
+
+        - two sessions: `[{"Uid": 1}, {"Uid": 2}]` -> returned as it is
+        - a single session: `{"Uid": 1}` -> `[{"Uid": 1}]`
+        - no session at all: `None` (or `{}`) -> `[]`
+
+        Parameters
+        ----------
+        response : dict
+            The parsed `JSON` of the response, see `send_get_request()`.
+
+        Returns
+        -------
+        list(dict)
+
+        Raises
+        ------
+        ValueError
+            If the `Data` is something else, e.g. the string `ERROR processing
+            request` sent by the server if something went wrong there.
+        """
+        data = response["Data"]
+        if isinstance(data, list):
+            return data
+
+        # no objects at all:
+        if data is None or data == {}:
+            return []
+
+        # a single object:
+        if isinstance(data, dict):
+            return [data]
+
+        details = response.get("Status", {}).get("ErrorMessage", "")
+        msg = f"Unexpected data in response: [{data}], error message: [{details}]"
+        log.error(msg)
+        raise ValueError(msg)
+
     def _write_response_dump(self, response: requests.Response) -> Path | None:
         """Dump the response to disk if `dump_responses_to` is set."""
         if not self.dump_responses_to:
@@ -495,7 +539,8 @@ class ResTricksWrapper:
                 - `SummaryState`
         """
         log.debug("Requesting current status of machines...")
-        return self.send_get_request("GetMachineStatus")["Data"]
+        response = self.send_get_request("GetMachineStatus")
+        return self._data_as_list(response)
 
     def get_sessions(self) -> list:
         """Send a `GET` request with `GetSessions`.
@@ -524,7 +569,8 @@ class ResTricksWrapper:
                 - `UserUPN`
         """
         log.debug("Requesting current sessions...")
-        return self.send_get_request("GetSessions")["Data"]
+        response = self.send_get_request("GetSessions")
+        return self._data_as_list(response)
 
     def disconnect_session(self, machine: str) -> dict:
         """Send a `POST` request with `DisconnectSession`.
@@ -596,7 +642,8 @@ class ResTricksWrapper:
                 - `UPN`
         """
         log.debug(f"Requesting users having access to group [{group}]...")
-        return self.send_get_request(f"GetAccessUsers/{group}")["Data"]
+        response = self.send_get_request(f"GetAccessUsers/{group}")
+        return self._data_as_list(response)
 
     def set_access_users(self, group: str, users: str, disable: bool) -> list:
         """Send a `POST` request with `SetAccessUsers`.
@@ -638,7 +685,8 @@ class ResTricksWrapper:
             "UserNames": users,
             "RemoveAccess": disable,
         }
-        return self.send_post_request("SetAccessUsers", payload)["Data"]
+        response = self.send_post_request("SetAccessUsers", payload)
+        return self._data_as_list(response)
 
     def set_maintenance(self, machine: str, disable: bool) -> dict:
         """Send a `POST` request with `SetMaintenanceMode`.
